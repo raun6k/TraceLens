@@ -1,0 +1,72 @@
+version: "3.9"
+
+services:
+  # ── Trace Backend ──────────────────────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: jaeger
+    ports:
+      - "16686:16686"   # Jaeger UI
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks:
+      - tracelens
+
+  # ── OTel Collector ─────────────────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.99.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    depends_on:
+      - jaeger
+    networks:
+      - tracelens
+
+  # ── Microservices ──────────────────────────────────────────────────────────
+  inventory:
+    build: ./services/inventory
+    container_name: inventory
+    ports:
+      - "8002:8002"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - SLOW_QUERY_PROBABILITY=0.2
+    depends_on:
+      - otel-collector
+    networks:
+      - tracelens
+
+  order:
+    build: ./services/order
+    container_name: order
+    ports:
+      - "8001:8001"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - INVENTORY_SERVICE_URL=http://inventory:8002
+    depends_on:
+      - inventory
+    networks:
+      - tracelens
+
+  gateway:
+    build: ./services/gateway
+    container_name: gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - ORDER_SERVICE_URL=http://order:8001
+    depends_on:
+      - order
+    networks:
+      - tracelens
+
+networks:
+  tracelens:
+    driver: bridge
